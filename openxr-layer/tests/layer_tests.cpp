@@ -428,7 +428,11 @@ int Scenario(PFN_xrGetInstanceProcAddr gipa, const CreateFn& create, const std::
     gFake.setOrigin(kT0);
     gFake.setLive(0);
     App app;
-    CHECK(app.Create(gipa, create), "create the app");
+    if (!app.Create(gipa, create))
+    {
+        CHECK(false, "create the app");
+        return gFailures; // nothing else can run without an instance
+    }
     CHECK(gLayer.instances() == 1, "one instance through the layer (%d)", gLayer.instances());
     CHECK(gLayer.Status().find("Fake Runtime") != std::string::npos, "status names the runtime: %s", gLayer.Status().c_str());
     CHECK(gLayer.state() == 0, "idle");
@@ -664,6 +668,7 @@ int main(int argc, char** argv)
         std::printf("usage: %s direct|loader <layer library> <fake runtime library> <work folder>\n", argv[0]);
         return 2;
     }
+    std::setvbuf(stdout, nullptr, _IONBF, 0); // keep every line if a test crashes
     const std::string mode = argv[1];
     Library layer, runtime;
     if (!layer.Open(argv[2]) || !gLayer.Load(layer)) return 2;

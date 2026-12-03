@@ -120,9 +120,35 @@ namespace MacXRBridge.EditorTools
                 paths.Insert(0, folder);
                 layers.Add(LayerName);
                 Load();
+                if (Elevated)
+                    Debug.LogWarning("[BridgeLayer] Unity runs as administrator: the OpenXR loader ignores XR_API_LAYER_PATH in " +
+                                     "elevated processes, so sessions won't record or replay through the layer. Restart Unity normally.");
             }
             Native.SetEnv("XR_API_LAYER_PATH", paths.Count > 0 ? string.Join(sep.ToString(), paths) : null);
             Native.SetEnv("XR_ENABLE_API_LAYERS", layers.Count > 0 ? string.Join(sep.ToString(), layers) : null);
+        }
+
+        [DllImport("shell32.dll")]
+        static extern bool IsUserAnAdmin();
+
+        static bool? _elevated;
+
+        /// <summary>
+        /// Windows: the Editor runs as administrator. The OpenXR loader ignores XR_API_LAYER_PATH (and XR_RUNTIME_JSON)
+        /// in elevated processes, so the layer can't load there.
+        /// </summary>
+        public static bool Elevated
+        {
+            get
+            {
+                if (!BridgePlatform.IsWindows) return false;
+                if (_elevated == null)
+                {
+                    try { _elevated = IsUserAnAdmin(); }
+                    catch { _elevated = false; }
+                }
+                return _elevated.Value;
+            }
         }
 
         static bool SamePath(string a, string b)
@@ -237,6 +263,8 @@ namespace MacXRBridge.EditorTools
             if (!Enabled) return "OpenXR layer: off";
             if (!Loaded) return "OpenXR layer: could not be loaded — " + _loadError;
             string json = StatusJson();
+            if (!Active && Elevated)
+                return "OpenXR layer: Unity runs as administrator, and the OpenXR loader ignores layers there — restart Unity normally";
             if (!Active) return EditorApplication.isPlaying
                 ? "OpenXR layer: on, but this Play's OpenXR instance did not load it (turned on during Play? Stop and Play again)"
                 : "OpenXR layer: on (loads with OpenXR when Play starts)";

@@ -21,13 +21,27 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Configure (MSVC, with the Khronos loader test)
         run: cmake -S openxr-layer -B build -A x64 -DMXB_LAYER_LOADER_TEST=ON
 
       - name: Build
         run: cmake --build build --config Release
+
+      # The runner is elevated, and the loader ignores XR_RUNTIME_JSON and XR_API_LAYER_PATH in elevated processes.
+      # Register the fake runtime and the layer in HKLM instead, the way installed runtimes and layers are found.
+      - name: Register the fake runtime and the layer with the loader
+        shell: pwsh
+        run: |
+          $key = 'HKLM\SOFTWARE\Khronos\OpenXR\1'
+          $runtime = (Resolve-Path build/bin/fake_runtime.json).Path
+          $layer = (Resolve-Path build/bin/XrApiLayer_mxb_session_tape.json).Path
+          reg add $key /v ActiveRuntime /t REG_SZ /d $runtime /f
+          if ($LASTEXITCODE -ne 0) { throw 'could not set the active runtime' }
+          reg add "$key\ApiLayers\Explicit" /v $layer /t REG_DWORD /d 0 /f
+          if ($LASTEXITCODE -ne 0) { throw 'could not register the layer' }
+          reg query $key /s
 
       - name: Test the layer built here
         run: ctest --test-dir build -C Release --output-on-failure
@@ -53,7 +67,13 @@ jobs:
               description = 'prebuilt layer under test'
             }
           } | ConvertTo-Json -Depth 5
-          Set-Content -Path (Join-Path $manifestDir 'XrApiLayer_mxb_session_tape.json') -Value $manifest -Encoding utf8
+          $manifestPath = Join-Path $manifestDir.FullName 'XrApiLayer_mxb_session_tape.json'
+          Set-Content -Path $manifestPath -Value $manifest -Encoding utf8
+          # Elevated runner: the registry, not XR_API_LAYER_PATH, decides which manifest the loader reads.
+          $explicit = 'HKLM\SOFTWARE\Khronos\OpenXR\1\ApiLayers\Explicit'
+          reg delete $explicit /v (Resolve-Path build/bin/XrApiLayer_mxb_session_tape.json).Path /f
+          reg add $explicit /v $manifestPath /t REG_DWORD /d 0 /f
+          if ($LASTEXITCODE -ne 0) { throw 'could not register the prebuilt layer' }
           $env:XR_RUNTIME_JSON = (Resolve-Path build/bin/fake_runtime.json).Path
           $env:XR_API_LAYER_PATH = $manifestDir.FullName
           $env:XR_ENABLE_API_LAYERS = 'XR_APILAYER_MXB_session_tape'
@@ -115,7 +135,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: X11 headers (the OpenXR-SDK build wants a presentation backend)
         run: sudo apt-get update -q && sudo apt-get install -y -q libx11-dev libxxf86vm-dev libxrandr-dev libgl1-mesa-dev
       - run: cmake -S openxr-layer -B build -DCMAKE_BUILD_TYPE=Release -DMXB_LAYER_LOADER_TEST=ON
