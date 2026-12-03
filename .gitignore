@@ -8,3 +8,6 @@ logs/
 # Build outputs
 mic-driver/build/
 unity-tools/room.json
+/build/
+unity-package/com.macxrbridge.xr/OpenXRLayer~/macos/
+unity-package/com.macxrbridge.xr/OpenXRLayer~/linux-x64/

@@ -1,0 +1,7 @@
+{
+    "file_format_version": "1.0.0",
+    "runtime": {
+        "name": "MacXR Bridge test runtime",
+        "library_path": "./$<TARGET_FILE_NAME:mxb_fake_runtime>"
+    }
+}
