@@ -114,7 +114,7 @@ jobs:
           if (-not $json.dependencies.'com.macxrbridge.xr') { throw 'the package was not added' }
           if (-not $json.dependencies.'com.unity.xr.openxr') { throw 'an existing dependency was lost' }
           & scripts/windows/add-unity-package.ps1 -Project $project   # a second run replaces, never duplicates
-          $count = ([regex]::Matches((Get-Content (Join-Path $project 'Packages\manifest.json') -Raw), 'com\.macxrbridge\.xr')).Count
+          $count = ([regex]::Matches((Get-Content (Join-Path $project 'Packages\manifest.json') -Raw), '"com\.macxrbridge\.xr"\s*:')).Count
           if ($count -ne 1) { throw "expected one entry, found $count" }
 
       - name: setup.ps1 (read-only checks)
