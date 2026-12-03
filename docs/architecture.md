@@ -1,6 +1,6 @@
 # Architecture
 
-MacXR Bridge has four parts:
+MacXR Bridge has five parts:
 
 | Part | Where | Language | What it does |
 |---|---|---|---|
@@ -8,6 +8,7 @@ MacXR Bridge has four parts:
 | Quest client app | `oxrsys/clients/android-vr/` | C++, Java (NDK) | Decodes and shows the frames with reprojection, sends tracking, runs spatial calls on the headset's own OpenXR, captures camera, depth and microphone, plays the app's audio |
 | Unity package | `unity-package/com.macxrbridge.xr/` | C# | Editor windows and commands, camera feed into MRUK, raycast fallbacks, recording, spectator, sessions and tests |
 | Microphone driver | `mic-driver/` | C (AudioServerPlugIn) | The "Headset Microphone (MacXR Bridge)" Core Audio input device |
+| OpenXR session layer | `openxr-layer/` | C++17 | An OpenXR API layer that records and replays the app's tracking and input on any runtime: sessions on Windows (Quest Link), and a second, portable tape on the Mac |
 
 The runtime and the Quest app are a fork of [OXRSys](https://github.com/demonixis/oxrsys), imported into `oxrsys/`
 (see [Working with upstream OXRSys](#working-with-upstream-oxrsys)). OXRSys already streamed OpenXR apps from macOS to a Quest with head tracking, hands and passthrough. The fork adds
@@ -105,6 +106,23 @@ These fixes in the fork let the Meta XR SDK (OVRPlugin 1.207) start on the Mac r
    `std::string(buffer, count)`).
 
 The [development log](development-log.md) tells the story of each one, with the logs that led to it.
+
+## The OpenXR session layer
+
+`XR_APILAYER_MXB_session_tape` sits between the app and whatever runtime is active. It records the answers to the
+app's tracking and input calls (`xrLocateViews`, `xrLocateSpace(s)`, action states, hand joints, the interaction
+profile) into a tape keyed by names instead of handles, and during a replay answers from the tape on a clock the Unity
+package drives every frame. On the Mac it runs on top of the runtime and records `openxr.tape` next to the runtime's
+`tracking.bin`; on Windows it is the only tape. The Unity package (`BridgeLayer`) points the OpenXR loader at it
+before Play with `XR_API_LAYER_PATH` and `XR_ENABLE_API_LAYERS`, and calls its C functions from the same loaded library.
+Design, tape format and tests: [openxr-layer/README.md](../openxr-layer/README.md).
+
+The package's platform differences are in three places: `BridgeNativeLib` (native symbols and the process environment:
+`dlopen`/`dlsym`/`setenv` on the Mac, `GetModuleHandle`/`GetProcAddress`/`SetEnvironmentVariable` on Windows),
+`BridgePlatform` (ffmpeg, the video encoder, adb, terminals, the shell behind `sh`) and `BridgeCameraSource` (camera
+frames from the Mac runtime's relay, or from MRUK's `PassthroughCameraAccess` on Quest Link). Everything that needs the
+Mac runtime finds its C functions through `BridgeNativeLib.RuntimeSymbol`, which finds nothing on other runtimes, so
+those features turn themselves off.
 
 ## Native API for the Unity package
 

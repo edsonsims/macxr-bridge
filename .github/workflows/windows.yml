@@ -1,0 +1,121 @@
+# Windows support: builds the OpenXR session layer with MSVC, runs its tests directly and through the Khronos loader,
+# runs the same tests against the prebuilt DLL shipped in the Unity package, and checks the Windows scripts.
+name: Windows
+
+on:
+  push:
+    paths:
+      - 'openxr-layer/**'
+      - 'unity-package/com.macxrbridge.xr/OpenXRLayer~/**'
+      - 'scripts/windows/**'
+      - '.github/workflows/windows.yml'
+  pull_request:
+    paths:
+      - 'openxr-layer/**'
+      - 'unity-package/com.macxrbridge.xr/OpenXRLayer~/**'
+      - 'scripts/windows/**'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (MSVC, with the Khronos loader test)
+        run: cmake -S openxr-layer -B build -A x64 -DMXB_LAYER_LOADER_TEST=ON
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Test the layer built here
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Test the prebuilt DLL in the Unity package
+        shell: pwsh
+        run: |
+          $dll = (Resolve-Path 'unity-package/com.macxrbridge.xr/OpenXRLayer~/windows-x64/XrApiLayer_mxb_session_tape.dll').Path
+          $fake = (Resolve-Path 'build/bin/mxb_fake_runtime.dll').Path   # absolute paths: the loader must find the same modules
+          $work = New-Item -ItemType Directory -Force -Path build/prebuilt-work
+          & build/bin/mxb_layer_tests.exe direct $dll $fake $work.FullName
+          if ($LASTEXITCODE -ne 0) { throw "direct test of the prebuilt DLL failed" }
+
+          # Through the real loader, with a manifest that names the prebuilt DLL by absolute path (as Unity does).
+          $manifestDir = New-Item -ItemType Directory -Force -Path build/prebuilt-manifest
+          $manifest = @{
+            file_format_version = '1.0.0'
+            api_layer = @{
+              name = 'XR_APILAYER_MXB_session_tape'
+              library_path = $dll
+              api_version = '1.0'
+              implementation_version = '1'
+              description = 'prebuilt layer under test'
+            }
+          } | ConvertTo-Json -Depth 5
+          Set-Content -Path (Join-Path $manifestDir 'XrApiLayer_mxb_session_tape.json') -Value $manifest -Encoding utf8
+          $env:XR_RUNTIME_JSON = (Resolve-Path build/bin/fake_runtime.json).Path
+          $env:XR_API_LAYER_PATH = $manifestDir.FullName
+          $env:XR_ENABLE_API_LAYERS = 'XR_APILAYER_MXB_session_tape'
+          & build/bin/mxb_layer_loader_tests.exe loader $dll $fake $work.FullName
+          if ($LASTEXITCODE -ne 0) { throw "loader test of the prebuilt DLL failed" }
+
+      - name: Exports of the prebuilt DLL
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem -Path "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          & $dumpbin.FullName /exports 'unity-package/com.macxrbridge.xr/OpenXRLayer~/windows-x64/XrApiLayer_mxb_session_tape.dll'
+          & $dumpbin.FullName /dependents 'unity-package/com.macxrbridge.xr/OpenXRLayer~/windows-x64/XrApiLayer_mxb_session_tape.dll'
+
+      - name: Windows PowerShell 5.1 parses every script
+        shell: powershell
+        run: |
+          $failed = 0
+          Get-ChildItem scripts/windows -Filter *.ps1 | ForEach-Object {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) { $failed++; $errors | ForEach-Object { Write-Host "$($_.Extent.File):$($_.Extent.StartLineNumber): $($_.Message)" } }
+            else { Write-Host "ok $($_.Name)" }
+          }
+          if ($failed -gt 0) { exit 1 }
+
+      - name: add-unity-package.ps1 on a sample project
+        shell: powershell
+        run: |
+          $project = Join-Path $env:RUNNER_TEMP 'SampleProject'
+          New-Item -ItemType Directory -Force -Path (Join-Path $project 'Packages') | Out-Null
+          Set-Content -Path (Join-Path $project 'Packages\manifest.json') -Value "{`n  `"dependencies`": {`n    `"com.unity.xr.openxr`": `"1.15.1`"`n  }`n}" -Encoding ascii
+          & scripts/windows/add-unity-package.ps1 -Project $project
+          $text = Get-Content (Join-Path $project 'Packages\manifest.json') -Raw
+          Write-Host $text
+          $json = $text | ConvertFrom-Json
+          if (-not $json.dependencies.'com.macxrbridge.xr') { throw 'the package was not added' }
+          if (-not $json.dependencies.'com.unity.xr.openxr') { throw 'an existing dependency was lost' }
+          & scripts/windows/add-unity-package.ps1 -Project $project   # a second run replaces, never duplicates
+          $count = ([regex]::Matches((Get-Content (Join-Path $project 'Packages\manifest.json') -Raw), 'com\.macxrbridge\.xr')).Count
+          if ($count -ne 1) { throw "expected one entry, found $count" }
+
+      - name: setup.ps1 (read-only checks)
+        shell: powershell
+        run: |
+          & scripts/windows/setup.ps1
+          Write-Host "setup.ps1 exit code: $LASTEXITCODE (the runner has no Quest Link: a missing runtime is expected)"
+
+      - name: Upload the layer built here
+        uses: actions/upload-artifact@v4
+        with:
+          name: openxr-layer-windows-x64
+          path: |
+            build/bin/XrApiLayer_mxb_session_tape.dll
+            build/bin/XrApiLayer_mxb_session_tape.json
+            build/bin/mxb-tape.exe
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S openxr-layer -B build -DCMAKE_BUILD_TYPE=Release -DMXB_LAYER_LOADER_TEST=ON
+      - run: cmake --build build -j
+      - run: ctest --test-dir build --output-on-failure

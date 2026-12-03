@@ -6,11 +6,14 @@ ways to iterate in the Editor: **Quest Link** (Windows, a real headset) and the 
 macOS, a synthetic environment). Information about Meta's tools is from their documentation as of November 2026 (sources
 at the end).
 
+The extra tools are not tied to the Mac: on Windows they work on top of Quest Link (sessions through an OpenXR layer,
+mixed reality video, spectator, tests, command bridge), as a preview. See [windows.md](windows.md).
+
 ## At a glance
 
 | | Quest Link | Meta XR Simulator | MacXR Bridge |
 |---|---|---|---|
-| Runs on | Windows only | Windows, macOS | macOS (Apple Silicon) |
+| Runs on | Windows only | Windows, macOS | macOS (Apple Silicon); its tools also on Windows with Quest Link (preview) |
 | Your real headset, hands and room in Play Mode | Yes | No, synthetic rooms | Yes |
 | Passthrough Camera API in Play Mode | Yes (Link v2.1+, developer toggle) | No | Yes, 1280×960 at 30 fps |
 | Record a session and replay it later | No | Records your simulator inputs (keyboard, mouse, controller) to a VRS file and replays them | Records the **real** camera, depth, room and full tracking (head, hands, controllers, microgestures) and replays them in Play Mode, with a timeline |

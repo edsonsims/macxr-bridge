@@ -79,7 +79,31 @@ errors are not in `.macxr/unity.log`; look in `~/Library/Logs/Unity/Editor.log` 
 Stop Play first: Unity's streaming server holds the ports the loopback tests use.
 
 **Recording or the spectator stream does nothing.**
-They need ffmpeg (`brew install ffmpeg`). Setup & Diagnostics checks for it.
+They need ffmpeg (`brew install ffmpeg`; on Windows `winget install --id Gyan.FFmpeg -e`). Setup & Diagnostics checks
+for it.
+
+## OpenXR layer and sessions
+
+**Setup & Diagnostics says the layer is "not built for this Editor".**
+On the Mac, run `zsh scripts/15-build-openxr-layer.sh` and restart Unity. On Windows the package ships it in
+`OpenXRLayer~/windows-x64`; if it's missing, pull again or run `scripts\windows\build-openxr-layer.ps1`.
+
+**The layer is "on, but this Play's OpenXR instance did not load it".**
+It was turned on during Play (Stop and Play again), or Unity runs as administrator on Windows (the loader ignores
+`XR_API_LAYER_PATH` in elevated processes), or something replaced `XR_ENABLE_API_LAYERS`: `env XR_ENABLE_API_LAYERS`
+shows it, and `layer off` then `layer on` writes it again.
+
+**A replay with the OpenXR tape doesn't move something.**
+`layer` during the replay shows counters: `replayed` (answered from the tape), `neutral` (asked about an action, pose or
+hand the tape doesn't have: answered as untracked) and `live` (asked about spaces the tape can't relate: the runtime
+answered). `mxb-tape info <session>/openxr.tape` lists what was recorded, with each stream's rate.
+
+**A rebuilt layer doesn't take effect.**
+Unity keeps the library it loaded at startup: restart it. On Windows the DLL can't be replaced while Unity runs.
+
+**Live Play Mode behaves differently with the layer on.**
+It should not: when it isn't recording or replaying, it passes every call through. Compare with `layer off` (then Stop
+and Play) and report what differs.
 
 ## Logs
 
@@ -89,5 +113,7 @@ They need ffmpeg (`brew install ffmpeg`). Setup & Diagnostics checks for it.
 | Unity Console (mirror) | `<project>/.macxr/unity.log` |
 | Unity Editor (including compile errors) | `~/Library/Logs/Unity/Editor.log` |
 | Quest app | `adb logcat -s OXRSys-Android` |
+| Unity Editor on Windows | `%LOCALAPPDATA%\Unity\Editor\Editor.log` |
+| OpenXR layer | Lines starting with `[MXB layer]` on stderr (and the debugger on Windows); `MXB_LAYER_LOG=<file>` also writes them to a file; `layer` shows the last one |
 
 When scripting `adb logcat -d`, check `adb get-state` first: with no device, it waits forever.

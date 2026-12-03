@@ -13,9 +13,9 @@ The package watches `<project>/.macxr/cmd/` while the Editor is open:
    `<project>/.macxr/out/<n>.out`. Commands wait while scripts are compiling.
 3. Alongside:
    - `.macxr/unity.log` mirrors the Console (compile errors don't show up here; check
-     `~/Library/Logs/Unity/Editor.log`).
-   - `.macxr/status.json` holds the Editor state: Unity version, Play/pause/compiling, build target, open scene,
-     `XR_RUNTIME_JSON` and the active XR loader.
+     `~/Library/Logs/Unity/Editor.log`, or `%LOCALAPPDATA%\Unity\Editor\Editor.log` on Windows).
+   - `.macxr/status.json` holds the Editor state: Unity version, platform, Play/pause/compiling, build target, open
+     scene, `XR_RUNTIME_JSON`, the OpenXR layer variables and state, and the active XR loader.
 
 A small zsh helper that sends a command and waits for the reply (this is what `scripts/90-verify-bridge.sh` uses):
 
@@ -60,7 +60,7 @@ Arguments in `[brackets]` are optional; `a|b` means one of them.
 | `enable <object> <Type\|self> <true\|false>` | Enables or disables a component or object |
 | `screenshot <file.png>` | Game view screenshot (Play only) |
 | `winshot <window title>` | Focuses an Editor window and captures it |
-| `sh <zsh command>`, `shbg <zsh command>` | Runs a shell command (waits for it, or in the background) |
+| `sh <command>`, `shbg <command>` | Runs a shell command, waiting for it or in the background (a login zsh on the Mac, PowerShell on Windows) |
 | `clearlog` | Empties `.macxr/unity.log` |
 
 ### Headset and input
@@ -126,26 +126,42 @@ Arguments in `[brackets]` are optional; `a|b` means one of them.
 |---|---|
 | `session rec [name] [fps=N]` | Records a session |
 | `session stop` | Stops recording or replaying |
-| `session play [name\|last] [loop] [speed=X] [paused] [norig]` | Replays a session |
+| `session play [name\|last] [loop] [speed=X] [paused] [norig] [tape=runtime\|layer]` | Replays a session (`tape=` picks the tracking tape) |
+| `session play <name> retape` | Replays once through the runtime's tape and writes the session's `openxr.tape` (Mac) |
 | `session pause`, `session resume` | Pauses or resumes the replay |
 | `session seek <s\|+s\|-s>` | Jumps to a time |
 | `session step [n]` | Steps n camera frames (negative to go back) |
 | `session speed <x>` | Replay speed (0.25–2) |
 | `session list` | Lists sessions |
 | `session baseline [name]` | Writes `expect.json` from a replay |
-| `session test [name\|all] [realtime]` | Replays and checks; JUnit in `TestResults/macxr-sessions.xml` |
+| `session test [name\|all] [realtime] [tape=runtime\|layer]` | Replays and checks; JUnit in `TestResults/macxr-sessions.xml` |
 | `session report` | Last test report, or the progress of a running test |
 
 More in [sessions-and-tests.md](sessions-and-tests.md).
 
+### OpenXR layer
+
+The [OpenXR session layer](../openxr-layer/README.md) records and replays tracking and input on any OpenXR runtime.
+Sessions drive it by themselves; these commands are for using it directly and for debugging.
+
+| Command | What it does |
+|---|---|
+| `layer` | State (off, on, active on which runtime, recording, replaying) and the layer's own status line |
+| `layer on`, `layer off` | Turns it on or off for the next Play (EditorPrefs `MacXRBridge.OpenXRLayer`, on by default) |
+| `layer rec [file]` | Records a tape (default `Sessions/layer-<date>.tape`) |
+| `layer play <file> [loop]` | Replays a tape on its own clock |
+| `layer clock <s> [speed]` | Moves that replay to a time; speed 0 (default) pauses it |
+| `layer stop` | Stops recording and replaying |
+
 ## Scripts
 
-All in `scripts/`, written for zsh (the macOS default shell). Run them from anywhere.
+All in `scripts/`, written for zsh (the macOS default shell), except `scripts/windows/`. Run them from anywhere.
 
 | Script | What it does |
 |---|---|
 | `00-check-prereqs.sh` | Read-only check of everything the build and Unity need, with install commands |
 | `10-build-runtime.sh [--test]` | Builds the macOS runtime; `--test` runs its unit tests (with Play stopped: Unity holds the ports) |
+| `15-build-openxr-layer.sh` | Builds and tests the OpenXR session layer and puts it in the Unity package (restart Unity to load a rebuilt one) |
 | `20-build-home.sh` | Builds the OXRSys Home app (optional) |
 | `30-build-quest-client.sh [--debug]` | Builds the Quest app |
 | `40-install-quest.sh [--debug]` | Installs it on the Quest and sets up `adb reverse` |
@@ -161,6 +177,17 @@ All in `scripts/`, written for zsh (the macOS default shell). Run them from anyw
 | `runner.command` | The task runner (below) |
 
 Set `QUEST_SERIAL=<serial>` when more than one headset is connected.
+
+Windows, in `scripts\windows\` (PowerShell 5.1 or 7; run with `powershell -ExecutionPolicy Bypass -File <script>`):
+
+| Script | What it does |
+|---|---|
+| `setup.ps1 [-Project <path>] [-InstallFfmpeg]` | Checks the OpenXR runtime, test-loads the layer, finds ffmpeg and adb; adds the package to a project |
+| `add-unity-package.ps1 -Project <path>` | Adds the Unity package to a project |
+| `build-openxr-layer.ps1 [-LoaderTest] [-NoCopy]` | Rebuilds the layer with MSVC, runs its tests and puts it in the package (close Unity first) |
+| `keep-awake.ps1` | Keeps the headset's proximity sensor "covered" for replays with nobody wearing it |
+
+`tools/build-windows-layer.sh` cross-compiles the Windows layer from macOS or Linux (the DLL the package ships).
 
 ## Task runner
 

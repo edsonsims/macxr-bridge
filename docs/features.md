@@ -177,7 +177,9 @@ depth and microphone channels and the Quest's battery and temperature.
 ### Sessions and perception tests
 
 Record camera, depth, room and the full tracking stream once with the headset, then replay it in Play Mode without the
-headset, with a timeline, and turn it into automated perception tests. See [sessions-and-tests.md](sessions-and-tests.md).
+headset, with a timeline, and turn it into automated perception tests. Tracking is recorded twice on the Mac: by the
+runtime and by the [OpenXR session layer](../openxr-layer/README.md), whose tape also replays on Windows with Quest
+Link ([windows.md](windows.md)). See [sessions-and-tests.md](sessions-and-tests.md).
 
 ### Command bridge
 

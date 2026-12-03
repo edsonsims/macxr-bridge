@@ -1,7 +1,8 @@
 # Getting started
 
 This guide takes you from a fresh clone to your Unity app running on a Quest 3 from Play Mode on your Mac.
-It takes about 15 minutes, most of it compiling.
+It takes about 15 minutes, most of it compiling. On Windows, where Quest Link runs Play Mode and MacXR Bridge adds its
+tools on top, follow [windows.md](windows.md) instead.
 
 ## 1. What you need
 
@@ -55,6 +56,7 @@ What it does, in order (each step is also its own script, if you'd rather run th
 |---|---|---|
 | 1 | `00-check-prereqs.sh` | Checks the tools again |
 | 2 | `10-build-runtime.sh` | Builds the macOS OpenXR runtime (`liboxrsys-runtime.dylib`, the video encoder helper and the runtime manifest) |
+| 2b | `15-build-openxr-layer.sh` | Builds the [OpenXR session layer](../openxr-layer/README.md) into the Unity package, so sessions also record a tape that replays on Windows |
 | 3 | `30-build-quest-client.sh` | Builds the Quest app (`app-release.apk`, debug-signed for sideloading) |
 | 4 | `40-install-quest.sh` | Installs it on the Quest and sets up `adb reverse` for the USB channels |
 | 5 | (inline) | Lets the Quest app use the headset microphone |
@@ -156,6 +158,9 @@ the existing file and sets:
 |---|---|---|
 | `MacXRBridge.AutoCamera` | `true` | When the Quest camera connects in Play, feed it to `PassthroughCameraAccess` automatically |
 | `MacXRBridge.AudioToMac` | `false` | Also play the app's sound on the Mac (`audio mac on` / `audio mac off`) |
+| `MacXRBridge.OpenXRLayer` | `true` | Load the OpenXR session layer at Play when it's built (`layer on` / `layer off`) |
+| `MacXRBridge.VideoEncoder` | (empty) | ffmpeg encoder for recordings: empty uses VideoToolbox on the Mac and x264 elsewhere; or e.g. `h264_nvenc` |
+| `MacXRBridge.Ffmpeg`, `MacXRBridge.Adb` | (empty) | Paths to ffmpeg and adb when they're not in the usual places |
 
 ## Updating
 
@@ -163,8 +168,8 @@ the existing file and sets:
 git pull
 ```
 
-Then quit Unity, rebuild the runtime (`zsh scripts/10-build-runtime.sh`) and, if the Quest app changed, rebuild and
-reinstall it (`zsh scripts/30-build-quest-client.sh && zsh scripts/40-install-quest.sh`). Unity loads the runtime when
+Then quit Unity, rebuild the runtime (`zsh scripts/10-build-runtime.sh`) and the OpenXR layer
+(`zsh scripts/15-build-openxr-layer.sh`) and, if the Quest app changed, rebuild and reinstall it (`zsh scripts/30-build-quest-client.sh && zsh scripts/40-install-quest.sh`). Unity loads the runtime when
 it starts XR, so a runtime rebuilt while Unity is open only takes effect after a restart.
 
 ## Uninstalling

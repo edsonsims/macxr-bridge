@@ -6,6 +6,9 @@ Press Play in Unity on an Apple Silicon Mac and your app runs on a Meta Quest 3 
 passthrough, your real room, the headset camera and depth. Then record that session once and keep testing it in Play
 Mode with the headset sitting on your desk.
 
+On Windows, the same session, testing and recording tools work on top of Quest Link (preview): see
+[docs/windows.md](docs/windows.md).
+
 <p align="center">
   <img src="docs/media/replay-without-headset.gif" width="800" alt="A recorded session replayed in Unity Play Mode with the headset off: the app in the real room on the left, the MacXR Bridge Panel's replay timeline on the right">
 </p>
@@ -38,6 +41,10 @@ would over Link.
 | In-headset perception debug view: a ray per detection (green = landed, red = missed), live depth points | No | **Yes** |
 | Drive the Editor from scripts or AI coding agents (Play, menus, room, depth, recording, tests…) | No | **Yes**, file-based command bridge |
 | Open source runtime and wire protocol you can extend | No | **Yes** |
+
+Everything in this table except the first row also works on Windows with Quest Link, through an OpenXR layer that
+records and replays tracking and input on any runtime ([docs/windows.md](docs/windows.md), preview). Sessions recorded
+on a Mac replay on Windows and the other way round.
 
 <table>
   <tr>
@@ -112,6 +119,19 @@ Then:
 **Window ▸ MacXR Bridge ▸ Panel** has every tool: status, microphone, camera and depth, the debug view, mixed reality
 video and sessions. The full walkthrough is in [docs/getting-started.md](docs/getting-started.md).
 
+### On Windows (preview)
+
+With Meta Horizon Link as the OpenXR runtime and Unity 6000.0:
+
+```powershell
+git clone https://github.com/edsonsims/macxr-bridge.git
+cd macxr-bridge
+powershell -ExecutionPolicy Bypass -File scripts\windows\setup.ps1 -Project C:\path\to\YourUnityProject
+```
+
+Then open **Window ▸ MacXR Bridge ▸ Setup & Diagnostics** and press Play on Link. Details, limits and a first-test
+checklist: [docs/windows.md](docs/windows.md).
+
 ## Documentation
 
 | Doc | What's in it |
@@ -120,6 +140,8 @@ video and sessions. The full walkthrough is in [docs/getting-started.md](docs/ge
 | [Features](docs/features.md) | Every feature in detail, with how to use it and its limits |
 | [Beyond Quest Link](docs/beyond-quest-link.md) | What MacXR Bridge adds, compared with Quest Link and the Meta XR Simulator |
 | [Sessions and tests](docs/sessions-and-tests.md) | Record, replay, timeline, perception tests, CI |
+| [Windows](docs/windows.md) | The tools on top of Quest Link: install, what works, first-test checklist (preview) |
+| [OpenXR session layer](openxr-layer/README.md) | The layer that records and replays tracking and input on any runtime: design, tape format, tests |
 | [Connect your app](docs/connect-your-app.md) | What works with no code, and the optional `BridgeHooks` |
 | [Commands and automation](docs/commands.md) | Every Editor command, the scripts, the task runner |
 | [Architecture](docs/architecture.md) | Components, channels and ports, OpenXR extensions, the native API |
@@ -152,12 +174,18 @@ The Mac has no tracking of its own, so everything spatial is proxied: when your 
 room, the runtime sends the call to the Quest app, which runs it on the headset's own OpenXR and returns the result.
 More in [docs/architecture.md](docs/architecture.md).
 
+Session tracking is recorded at two levels: inside the runtime (the headset's raw stream) and by an
+[OpenXR API layer](openxr-layer/README.md) between the app and whatever runtime is active. The layer is what makes
+sessions portable and what runs them on Windows, where Quest Link is the runtime.
+
 Measured on a Quest 3 over USB: 72 Hz, 32–40 Mbps HEVC, about 11 ms from frame to headset. Over Wi-Fi: about
 10 Mbps and 21 ms.
 
 ## Limits
 
-- Apple Silicon only. Tested with a Quest 3, Unity 6000.0.85f2, Meta XR SDK 207 and the OpenXR plug-in 1.15.
+- The runtime is Apple Silicon only. Tested with a Quest 3, Unity 6000.0.85f2, Meta XR SDK 207 and the OpenXR plug-in 1.15.
+- Windows support is a preview: the OpenXR layer is tested on Windows in CI (MSVC, the Khronos loader, the shipped DLL)
+  and in Unity on the Mac, not yet on a PC with Quest Link. Environment depth is not recorded in Windows sessions.
 - A development tool, not a way to play PC VR games.
 - No eye tracking or face tracking (Quest Link offers them for headsets that have the sensors).
 - Passthrough geometry (projected surfaces) is not supported. Refresh-rate requests are accepted but not forwarded.
@@ -176,10 +204,13 @@ Measured on a Quest 3 over USB: 72 Hz, 32–40 Mbps HEVC, about 11 ms from frame
 | Path | What |
 |---|---|
 | `oxrsys/` | The macOS runtime and the Quest client app: OXRSys (imported at upstream commit `a87f56f`) with the MacXR Bridge changes on top (MPL-2.0) |
-| `unity-package/com.macxrbridge.xr/` | The Unity package: Editor windows, commands, recording, sessions, tests |
+| `unity-package/com.macxrbridge.xr/` | The Unity package: Editor windows, commands, recording, sessions, tests; `OpenXRLayer~/` holds the OpenXR layer |
+| `openxr-layer/` | The OpenXR session layer (C++), its tests and `mxb-tape` |
 | `mic-driver/` | The Core Audio driver for the headset microphone |
-| `scripts/` | Install, build, reconnect and check scripts, plus a task runner for automation |
+| `scripts/` | Install, build, reconnect and check scripts, plus a task runner for automation; `scripts/windows/` for Windows |
+| `.github/workflows/` | Windows CI: builds and tests the OpenXR layer with MSVC and checks the Windows scripts |
 | `tools/align-camera-depth.py` | Checks camera/depth alignment from saved frames |
+| `tools/build-windows-layer.sh` | Cross-compiles the Windows OpenXR layer shipped in the package |
 | `unity-tools/` | Room JSON exporter for a headset build (fallback from before the live room worked) |
 | `docs/` | The documentation above |
 
@@ -187,6 +218,7 @@ Measured on a Quest 3 over USB: 72 Hz, 32–40 Mbps HEVC, about 11 ms from frame
 
 - Runtime and Quest client: [OXRSys](https://github.com/demonixis/oxrsys) by Yannick Comte and contributors, extended
   here. MPL-2.0: modified files stay MPL-2.0 and their source must stay available when distributed.
-- Unity package, microphone driver, scripts and docs: MIT, see [LICENSE](LICENSE).
+- Unity package, OpenXR layer, microphone driver, scripts and docs: MIT, see [LICENSE](LICENSE). The layer includes the
+  Khronos OpenXR headers (Apache-2.0 OR MIT).
 - Made by Edson Henrique while building Lumi, a mixed reality language app, for the
   [Meta VR Start Developer Competition 2026](https://start-developer-competition-26.devpost.com/).
