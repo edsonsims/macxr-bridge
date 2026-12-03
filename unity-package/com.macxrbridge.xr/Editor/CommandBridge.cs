@@ -2,7 +2,8 @@
 // Reads .cmd files in <project>/.macxr/cmd/, runs them in the Editor and writes the response to <project>/.macxr/out/<name>.out.
 // Mirrors the Console to <project>/.macxr/unity.log and the state to <project>/.macxr/status.json.
 // Commands: status | play | stop | refresh | menu <Menu/Item/Path> | scene <Assets/...unity> | runtime <manifest.json>
-//           | env <VAR> | xr-standalone | hierarchy | screenshot <file.png> | sh <zsh command> | shbg <zsh command> | clearlog
+//           | env <VAR> | xr-standalone | hierarchy | screenshot <file.png> | sh <command> | shbg <command> | clearlog
+//           | layer [on|off|rec <file>|play <file> [loop]|stop]   (sh/shbg: a login zsh on the Mac, PowerShell on Windows)
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -133,6 +134,7 @@ namespace MacXRBridge.EditorTools
                 case "debug": return BridgeDebugOverlay.Command(arg);
                 case "record": return BridgeRecorder.Command(arg);
                 case "session": return BridgeSession.Command(arg);
+                case "layer": return BridgeLayer.Command(arg);
                 case "mic": return BridgeMic.Command(arg);
                 case "stream": return BridgeStream.Command(arg);
                 case "hud": return BridgeHud.Command(arg);
@@ -256,7 +258,12 @@ namespace MacXRBridge.EditorTools
             Kv("isCompiling", EditorApplication.isCompiling);
             Kv("activeBuildTarget", EditorUserBuildSettings.activeBuildTarget.ToString());
             Kv("scene", SceneManager.GetActiveScene().path);
+            Kv("platform", BridgePlatform.Name);
             Kv("XR_RUNTIME_JSON", Environment.GetEnvironmentVariable("XR_RUNTIME_JSON"));
+            Kv("XR_API_LAYER_PATH", Environment.GetEnvironmentVariable("XR_API_LAYER_PATH"));
+            Kv("XR_ENABLE_API_LAYERS", Environment.GetEnvironmentVariable("XR_ENABLE_API_LAYERS"));
+            string layer = null; try { layer = BridgeLayer.Describe(); } catch { }
+            Kv("openxrLayer", layer);
             string loader = null; try { loader = XRGeneralSettings.Instance?.Manager?.activeLoader?.name; } catch { }
             Kv("xrActiveLoader", loader);
             Kv("xrDeviceActive", XRSettings.isDeviceActive);
@@ -434,19 +441,19 @@ namespace MacXRBridge.EditorTools
             for (int i = 0; i < t.childCount; i++) Dump(t.GetChild(i), depth + 1, sb);
         }
 
-        // ---- shell (login zsh, same PATH as Terminal) ----
+        // ---- shell (Mac: login zsh, same PATH as Terminal; Windows: PowerShell) ----
         static string Shell(string command, bool background)
         {
             var id = DateTime.Now.ToString("HHmmss") + "_" + Guid.NewGuid().ToString("N").Substring(0, 6);
-            var script = Path.Combine(Root, "sh_" + id + ".zsh");
             var outFile = Path.Combine(OutDir, "sh_" + id + ".log");
-            File.WriteAllText(script, (background ? $"exec > \"{outFile}\" 2>&1\n" : "") + command + "\n");
-            var psi = new ProcessStartInfo("/bin/zsh", "-l \"" + script + "\"")
-            {
-                RedirectStandardOutput = !background, RedirectStandardError = !background,
-                StandardOutputEncoding = background ? null : Encoding.UTF8, StandardErrorEncoding = background ? null : Encoding.UTF8,
-                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = ProjectDir,
-            };
+            var psi = BridgePlatform.ShellScript(Root, id, command, background ? outFile : null, out var script);
+            psi.RedirectStandardOutput = !background;
+            psi.RedirectStandardError = !background;
+            psi.StandardOutputEncoding = background ? null : Encoding.UTF8;
+            psi.StandardErrorEncoding = background ? null : Encoding.UTF8;
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.WorkingDirectory = ProjectDir;
             var p = Process.Start(psi);
             if (background) return "running in background; output in " + outFile;
             var so = p.StandardOutput.ReadToEndAsync();

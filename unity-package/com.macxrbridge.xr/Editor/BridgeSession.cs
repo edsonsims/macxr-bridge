@@ -2,16 +2,20 @@
 // MacXR Bridge: record and replay sessions ("session" command).
 //   session rec [name] [fps=N]   records: Quest camera frames (JPEG), depth, head pose and the room (MRUK)
 //   session stop                 stops recording or replay
-//   session play [name] [loop] [speed=X] [rig]
+//   session play [name] [loop] [speed=X] [rig] [tape=runtime|layer] [retape]
 //                                replays in Play Mode WITHOUT the headset: the recorded camera, depth and tracking
-//                                (head, hands, controllers, microgestures — through the runtime, as if they came from the Quest)
+//                                (head, hands, controllers, microgestures — as if they came from the Quest)
 //                                replace the real ones, so YOLO, raycasts, labels and interactions run again
 //                                on the same scene (handy for working on the app without putting the headset on for every test)
 //   session pause | resume | seek <s|+s|-s> | step [n] | speed <x>   replay timeline
 //   session list | session       list / status
 // Folder: <project>/Sessions/<name>-<date>/ (cam/*.jpg, camera.csv, depth.bin + depth.csv, poses.csv, tracking.bin,
-// room.json). Old sessions without tracking.bin only move the head (BridgeSessionRig).
-// Quest Link on Windows does not record or replay sessions.
+// openxr.tape, room.json). Sessions without a tracking tape only move the head (BridgeSessionRig).
+// Tracking tapes: tracking.bin is written by the Mac runtime (OXRSys) from the headset's own stream; openxr.tape by the
+// OpenXR session layer (BridgeLayer), from what the app asks OpenXR, on any runtime — Quest Link on Windows and the
+// XR Simulator included. A replay uses the runtime's tape when it can and the layer's otherwise (tape= picks one).
+// "retape" replays the session once, straight through, and writes what the app saw to its openxr.tape: a session
+// recorded before the layer existed (or on the Mac with the layer off) then replays on Windows too.
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -73,13 +77,23 @@ namespace MacXRBridge.EditorTools
             if (Recording)
                 return $"Session: recording for {Now - _recStart:F0}s → {_recDir}\n" +
                        $"  camera {_camFrames} frames ({_jpgWritten} JPEG written, {_camDropped} dropped), " +
-                       $"depth {_depthFrames}, poses {_poseCount}, room {(_roomSaved ? "yes" : "no")}, tracking {(_tapeOk ? "yes" : "no (old runtime)")}";
+                       $"depth {_depthFrames}, poses {_poseCount}, room {(_roomSaved ? "yes" : "no")}, tracking {TapesText(_tapeOk, _layerOk)}";
             if (Replaying)
                 return $"Session: replaying {Path.GetFileName(_rDir)} {(_rRunning ? $"{ReplayTime():F2}/{_rDuration:F1}s" : "(loading the room)")} " +
                        $"{(_rPaused ? "PAUSED " : "")}{(_rLoop ? $"looping (pass {_rLoops}) " : "")}speed {_rSpeed:F2} " +
                        $"frame {_rCamIdx + 1}/{_rCams.Count} depth {_rDepthIdx + 1}/{_rDepth.Count} " +
-                       $"tracking={(_rTape ? "recorded (runtime)" : _rRig ? "head only (rig)" : "live")}";
+                       $"tracking={(_rTape ? (_rLayer ? "recorded (OpenXR layer)" : "recorded (runtime)") : _rRig ? "head only (rig)" : "live")}";
             return "Session: stopped. Last: " + _last;
+        }
+
+        static string TapeNames(bool runtime, bool layer) =>
+            runtime && layer ? "runtime + OpenXR layer" : runtime ? "runtime" : layer ? "OpenXR layer" : "none";
+
+        static string TapesText(bool runtime, bool layer) => runtime || layer ? "yes (" + TapeNames(runtime, layer) + ")" : "no";
+
+        static string RuntimeName()
+        {
+            try { return UnityEngine.XR.OpenXR.OpenXRRuntime.name ?? "-"; } catch { return "-"; }
         }
 
         static Transform Head()
@@ -113,7 +127,7 @@ namespace MacXRBridge.EditorTools
         static readonly ConcurrentBag<byte[]> _pool = new ConcurrentBag<byte[]>();
         static int _camFrames, _camDropped, _depthFrames, _poseCount;
         static volatile int _jpgWritten;
-        static bool _roomSaved, _tapeOk;
+        static bool _roomSaved, _tapeOk, _layerOk;
         static byte[] _depthBytes;
         public static string RecordingDir => _recDir;
         public static double RecordingSeconds => Recording ? Now - _recStart : 0;
@@ -123,7 +137,10 @@ namespace MacXRBridge.EditorTools
             if (Recording) return Status();
             if (Replaying) return "stop the replay first (session stop)";
             if (!EditorApplication.isPlaying) return "Play Mode only";
-            if (!BridgeCameraSource.IsConnected()) return "the Quest camera is not connected";
+            bool camera = BridgeCameraSource.IsConnected();
+            if (!camera && !BridgeLayer.Active)
+                return BridgeCameraSource.FromRuntime ? "the Quest camera is not connected"
+                    : "no camera (no PassthroughCameraAccess playing) and no OpenXR layer to record tracking: " + BridgeLayer.Describe();
             string name = "session";
             _minInterval = 0f;
             foreach (var part in args.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
@@ -161,7 +178,8 @@ namespace MacXRBridge.EditorTools
                 $"scene={UnityEngine.SceneManagement.SceneManager.GetActiveScene().path}\n" +
                 $"trackingSpace={(ts != null ? $"{ts.position.ToString("F4")} {ts.rotation.eulerAngles.ToString("F2")}" : "-")}\n" +
                 $"room={(_roomSaved ? "room.json" : "no")}\n" +
-                $"localReference={FormatFloats(BridgeNative.LocalReferenceGet())}\n");
+                $"localReference={FormatFloats(BridgeNative.LocalReferenceGet())}\n" +
+                $"platform={BridgePlatform.Name}\nruntime={RuntimeName()}\n");
 
             _jpgQueue = new BlockingCollection<(string, byte[], int, int)>(12);
             var queue = _jpgQueue;
@@ -185,14 +203,17 @@ namespace MacXRBridge.EditorTools
 
             _camFrames = _camDropped = _depthFrames = _poseCount = 0;
             _lastCamT = -1;
-            _tapeOk = BridgeNative.TapeRecordStart(Path.Combine(_recDir, "tracking.bin")); // same t = 0 as the recording
+            // Both tapes start together, with the same t = 0 as the recording.
+            _tapeOk = BridgeNative.TapeRecordStart(Path.Combine(_recDir, "tracking.bin"));
+            _layerOk = BridgeLayer.RecordStart(Path.Combine(_recDir, BridgeLayer.TapeFile));
             _recStart = Now;
             BridgeCameraSource.FrameLoaded += OnCameraFrame;
             BridgeDepth.FrameLoaded += OnDepthFrame;
             BridgeSessionRig.Late = OnLate;
             Recording = true;
             Debug.Log("[BridgeSession] recording → " + _recDir);
-            return $"recording the session (camera{(_minInterval > 0 ? $" at {0.95f / _minInterval:F0} fps" : "")}, depth, {(_tapeOk ? "tracking (head, hands, controllers)" : "head")}" +
+            return $"recording the session ({(camera ? "camera" : "NO camera")}{(_minInterval > 0 ? $" at {0.95f / _minInterval:F0} fps" : "")}, depth, " +
+                   $"{(_tapeOk || _layerOk ? $"tracking (head, hands, controllers; {TapeNames(_tapeOk, _layerOk)})" : "head")}" +
                    $"{(_roomSaved ? ", room" : ", NO room (run room-load first if you want one)")}) → {_recDir}";
         }
 
@@ -249,12 +270,14 @@ namespace MacXRBridge.EditorTools
             if (BridgeSessionRig.Late == (Action)OnLate) BridgeSessionRig.Late = null;
             double seconds = Now - _recStart;
             int tracking = _tapeOk ? BridgeNative.TapeRecordStop() : 0;
+            int layerSamples = _layerOk ? BridgeLayer.RecordStop() : 0;
             _jpgQueue.CompleteAdding();
             _jpgThread.Join(15000);
             _poses.Dispose(); _camCsv.Dispose(); _depthCsv.Dispose(); _depthBin.Dispose();
             long size = new DirectoryInfo(_recDir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
             _last = $"{Path.GetFileName(_recDir)}: {seconds:F0}s, {_jpgWritten} frames ({_camDropped} dropped), " +
-                    $"{_depthFrames} depth frames, {_poseCount} poses, {tracking} tracking packets, room {(_roomSaved ? "yes" : "no")}, {size / 1048576.0:F0} MB";
+                    $"{_depthFrames} depth frames, {_poseCount} poses, {tracking} tracking packets, {layerSamples} OpenXR samples, " +
+                    $"room {(_roomSaved ? "yes" : "no")}, {size / 1048576.0:F0} MB";
             Debug.Log("[BridgeSession] recorded " + _last);
             return "session recorded: " + _last + "\n→ " + _recDir;
         }
@@ -270,7 +293,7 @@ namespace MacXRBridge.EditorTools
         static List<CamRec> _rCams = new List<CamRec>();
         static List<DepthRec> _rDepth = new List<DepthRec>();
         static double _rDuration, _rBaseT, _rBaseWall, _rSpeed = 1;
-        static bool _rLoop, _rRig, _rRunning, _rWorldLock, _rTape, _rPaused;
+        static bool _rLoop, _rRig, _rRunning, _rWorldLock, _rTape, _rLayer, _rPaused, _rRetape, _rRetaping;
         static int _rCamIdx, _rDepthIdx, _rLoops;
         static uint _rFrameCounter;
         static Texture2D _rTex;
@@ -289,6 +312,8 @@ namespace MacXRBridge.EditorTools
         public static bool Paused => _rPaused;
         public static double Speed => _rSpeed;
         public static bool TapeActive => _rTape;
+        /// <summary>Which tape drives the replayed tracking: "runtime", "OpenXR layer" or null.</summary>
+        public static string TapeSource => _rTape ? (_rLayer ? "OpenXR layer" : "runtime") : null;
         public static int CameraFrameIndex => _rCamIdx;
         public static int CameraFrameCount => _rCams.Count;
         /// <summary>Why the last replay stopped ("end", "stopped by hand", "left Play Mode"…).</summary>
@@ -331,14 +356,17 @@ namespace MacXRBridge.EditorTools
             if (!EditorApplication.isPlaying) return "Play Mode only";
             if (Replaying) StopReplay("replaced");
             string name = "";
-            _rLoop = false; _rSpeed = 1; _rPaused = false;
+            _rLoop = false; _rSpeed = 1; _rPaused = false; _rRetape = _rRetaping = false;
             bool forceRig = false, noRig = false;
+            string tapeChoice = "";
             foreach (var part in args.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 if (part == "loop") _rLoop = true;
                 else if (part == "norig") noRig = true;
                 else if (part == "rig") forceRig = true;
                 else if (part == "paused") _rPaused = true;
+                else if (part.StartsWith("tape=")) tapeChoice = part.Substring(5);
+                else if (part == "retape") _rRetape = true;
                 else if (part.StartsWith("speed=") && double.TryParse(part.Substring(6), NumberStyles.Float, Inv, out var sp) && sp > 0.05) _rSpeed = sp;
                 else name = part;
             }
@@ -357,13 +385,26 @@ namespace MacXRBridge.EditorTools
                 aL = F(c[13]), aR = F(c[14]), aU = F(c[15]), aD = F(c[16]),
                 raw = c.Length >= 31 ? c.Skip(17).Take(14).Select(F).ToArray() : null,
             }).ToList();
-            if (_rCams.Count == 0) return "session has no camera frames: " + _rDir;
-            _rDuration = Math.Max(_rCams[_rCams.Count - 1].t, Math.Max(_rPoses.Count > 0 ? _rPoses[_rPoses.Count - 1].t : 0, _rDepth.Count > 0 ? _rDepth[_rDepth.Count - 1].t : 0));
+            // Tracking recorded by the runtime (Mac) or by the OpenXR layer (any runtime): the head, hands and controllers
+            // come through OpenXR, without touching the rig. The runtime's tape first: it also drives the runtime's own features.
+            bool runtimeTape = File.Exists(Path.Combine(_rDir, "tracking.bin")) && BridgeNative.TapeSupported;
+            bool layerTape = File.Exists(Path.Combine(_rDir, BridgeLayer.TapeFile)) && BridgeLayer.Active;
+            if (tapeChoice == "layer" && !layerTape)
+                return File.Exists(Path.Combine(_rDir, BridgeLayer.TapeFile)) ? "the OpenXR layer is not active in this Play: " + BridgeLayer.Describe() : "this session has no " + BridgeLayer.TapeFile;
+            if (tapeChoice == "runtime" && !runtimeTape) return "this session has no runtime tape, or this runtime cannot replay one";
+            _rTape = tapeChoice == "none" ? false : tapeChoice == "layer" ? layerTape : tapeChoice == "runtime" ? runtimeTape : runtimeTape || layerTape;
+            _rLayer = _rTape && (tapeChoice == "layer" || !runtimeTape);
+            if (_rCams.Count == 0 && !_rTape) return "session has no camera frames and no tracking tape this Play can replay: " + _rDir;
+            if (_rRetape)
+            {
+                if (!BridgeLayer.Active) return "retape needs the OpenXR layer active in this Play: " + BridgeLayer.Describe();
+                if (_rLayer) return "retape records the OpenXR layer while another tape drives the replay: this session has only " + BridgeLayer.TapeFile;
+                _rLoop = false; _rSpeed = 1; _rPaused = false; // straight through, in real time
+            }
+            _rDuration = Math.Max(_rCams.Count > 0 ? _rCams[_rCams.Count - 1].t : 0, Math.Max(_rPoses.Count > 0 ? _rPoses[_rPoses.Count - 1].t : 0, _rDepth.Count > 0 ? _rDepth[_rDepth.Count - 1].t : 0));
             string bin = Path.Combine(_rDir, "depth.bin");
             _rDepthBin = _rDepth.Count > 0 && File.Exists(bin) ? new FileStream(bin, FileMode.Open, FileAccess.Read) : null;
             _rCamIdx = _rDepthIdx = -1; _rLoops = 0; _rHead = null; _rRunning = false;
-            // Tracking recorded by the runtime (head, hands, controllers, microgestures): the head comes through it, without touching the rig.
-            _rTape = File.Exists(Path.Combine(_rDir, "tracking.bin")) && BridgeNative.TapeSupported;
             _rRig = forceRig || (!_rTape && !noRig);
             Replaying = true;
             BridgeDepth.ReplayActive = true;
@@ -405,7 +446,7 @@ namespace MacXRBridge.EditorTools
             Debug.Log("[BridgeSession] replaying " + _rDir);
             return $"replaying {Path.GetFileName(_rDir)}: {_rDuration:F1}s, {_rCams.Count} frames, {_rDepth.Count} depth frames, " +
                    $"{_rPoses.Count} poses; {roomMsg}{(_rLoop ? "; looping" : "")}" +
-                   $"{(_rTape ? "; recorded tracking (head, hands, controllers) comes in through the runtime" : _rRig ? "; the app's head follows the recorded one" : "")}";
+                   $"{(_rTape ? $"; recorded tracking (head, hands, controllers) comes in through the {TapeSource}" : _rRig ? "; the app's head follows the recorded one" : "")}";
         }
 
         static string FormatFloats(float[] v) =>
@@ -447,8 +488,19 @@ namespace MacXRBridge.EditorTools
         static void BeginClock()
         {
             if (!Replaying || _rRunning) return;
-            if (_rTape && BridgeNative.TapeReplayStart(Path.Combine(_rDir, "tracking.bin")) <= 0) { _rTape = false; _rRig = true; }
-            if (_rTape)
+            if (_rTape && _rLayer)
+            {
+                // The layer answers the app from the tape; LOCAL stays the runtime's, and the recorded poses are relative to it.
+                if (BridgeLayer.ReplayStart(Path.Combine(_rDir, BridgeLayer.TapeFile)) <= 0)
+                {
+                    Debug.LogWarning("[BridgeSession] the OpenXR layer could not load the tape: " + BridgeLayer.StatusJson());
+                    _rTape = _rLayer = false;
+                    _rRig = true;
+                }
+                else if (_rDuration <= 0) _rDuration = BridgeLayer.TapeDuration; // a tracking-only session: the tape sets the length
+            }
+            else if (_rTape && BridgeNative.TapeReplayStart(Path.Combine(_rDir, "tracking.bin")) <= 0) { _rTape = false; _rRig = true; }
+            if (_rTape && !_rLayer)
             {
                 // LOCAL as it was when the session was recorded (older sessions: the tape's first head pose), not where
                 // the live headset happened to be when this Play started: otherwise the whole replay shifts with it.
@@ -461,17 +513,22 @@ namespace MacXRBridge.EditorTools
             _rBaseWall = Now;
             _rRunning = true;
             PushTapeClock();
+            // Same t = 0 as the replay: the new tape lines up with the session's camera, depth and poses.
+            if (_rRetape) _rRetaping = BridgeLayer.RecordStart(Path.Combine(_rDir, BridgeLayer.TapeFile + ".new"));
         }
 
         static void PushTapeClock()
         {
-            if (_rTape) BridgeNative.TapeReplayClock(ReplayTime(), _rPaused ? 0 : _rSpeed);
+            if (!_rTape) return;
+            if (_rLayer) BridgeLayer.ReplayClock(ReplayTime(), _rPaused ? 0 : _rSpeed);
+            else BridgeNative.TapeReplayClock(ReplayTime(), _rPaused ? 0 : _rSpeed);
         }
 
         // ---------- timeline ----------
         public static string Pause(bool pause)
         {
             if (!Replaying || !_rRunning) return "no replay running";
+            if (_rRetaping) return "retaping: the replay runs straight through (session stop to cancel)";
             if (_rPaused == pause) return Status();
             _rBaseT = ReplayTime();
             _rBaseWall = Now;
@@ -482,7 +539,7 @@ namespace MacXRBridge.EditorTools
 
         public static void Seek(double t)
         {
-            if (!Replaying || !_rRunning) return;
+            if (!Replaying || !_rRunning || _rRetaping) return;
             _rBaseT = Math.Max(0, Math.Min(_rDuration, t));
             _rBaseWall = Now;
             _rCamIdx = _rDepthIdx = -1; // reloads the frame and depth for the new time
@@ -501,6 +558,7 @@ namespace MacXRBridge.EditorTools
         public static string Step(int frames)
         {
             if (!Replaying || !_rRunning) return "no replay running";
+            if (_rRetaping) return "retaping: the replay runs straight through";
             if (!_rPaused) Pause(true);
             int current = Math.Max(0, LastAtOrBefore(_rCams.Count, i => _rCams[i].t, ReplayTime()));
             int target = Math.Max(0, Math.Min(_rCams.Count - 1, current + frames));
@@ -511,6 +569,7 @@ namespace MacXRBridge.EditorTools
         public static string SetSpeed(double speed)
         {
             if (!Replaying || !_rRunning) return "no replay running";
+            if (_rRetaping) return "retaping: the replay runs at speed 1";
             _rBaseT = ReplayTime();
             _rBaseWall = Now;
             _rSpeed = Math.Max(0.05, Math.Min(4.0, speed));
@@ -610,13 +669,34 @@ namespace MacXRBridge.EditorTools
             _rRunning = false;
             _rHead = null;
             BridgeSessionRig.TargetHead = null;
-            if (_rTape) BridgeNative.TapeReplayStop();
+            string retape = "";
+            if (_rRetaping)
+            {
+                // Only a replay that reached the end replaces the session's tape.
+                int samples = BridgeLayer.RecordStop();
+                string fresh = Path.Combine(_rDir, BridgeLayer.TapeFile + ".new"), final = Path.Combine(_rDir, BridgeLayer.TapeFile);
+                if (why == "end" && samples > 0)
+                {
+                    if (File.Exists(final)) File.Delete(final);
+                    File.Move(fresh, final);
+                    retape = $"; wrote {BridgeLayer.TapeFile} ({samples} OpenXR samples)";
+                }
+                else
+                {
+                    if (File.Exists(fresh)) File.Delete(fresh);
+                    retape = $"; {BridgeLayer.TapeFile} NOT written (the replay did not reach the end)";
+                }
+                _rRetaping = _rRetape = false;
+            }
+            if (_rTape && _rLayer) BridgeLayer.ReplayStop();
+            else if (_rTape) BridgeNative.TapeReplayStop();
             if (_rLocalLive != null) { BridgeNative.LocalReferenceSet(_rLocalLive); _rLocalLive = null; }
             BridgeNative.DepthReplayMode(false);
-            _rTape = false;
+            _rTape = _rLayer = false;
             _rPaused = false;
             BridgeDepth.EndReplay();
             BridgeCameraSource.ResetAfterReplay();
+            BridgeCameraFeed.StopAfterReplay(); // Quest Link: PassthroughCameraAccess goes back to the live camera
             _rDepthBin?.Dispose(); _rDepthBin = null;
             if (MRUK.Instance != null && File.Exists(Path.Combine(_rDir, "room.json"))) MRUK.Instance.EnableWorldLock = _rWorldLock;
             if (_rTsLive.HasValue)
@@ -626,9 +706,9 @@ namespace MacXRBridge.EditorTools
                 _rTsLive = null;
             }
             if (_rTex != null) { UnityEngine.Object.Destroy(_rTex); _rTex = null; }
-            _last = "replay of " + summary;
+            _last = "replay of " + summary + retape;
             Debug.Log("[BridgeSession] " + _last);
-            return "replay stopped: " + summary;
+            return "replay stopped: " + summary + retape;
         }
 
         static string List()

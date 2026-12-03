@@ -31,10 +31,7 @@ namespace MacXRBridge.EditorTools
             public long displayTimeNs;
         }
 
-        [DllImport("/usr/lib/libSystem.B.dylib")] static extern IntPtr dlopen(string path, int mode);
-        [DllImport("/usr/lib/libSystem.B.dylib")] static extern IntPtr dlsym(IntPtr handle, string symbol);
         delegate int GetLatestDepthDelegate(IntPtr dst, uint dstCount, uint lastFrameId, out DepthInfo info);
-        static readonly IntPtr RTLD_DEFAULT = new IntPtr(-2);
 
         static GetLatestDepthDelegate _get;
         static bool _resolved;
@@ -77,16 +74,7 @@ namespace MacXRBridge.EditorTools
         static bool Resolve()
         {
             if (_resolved) return true;
-            IntPtr p = dlsym(RTLD_DEFAULT, "oxrsys_depth_get_latest"); // the runtime only loads in Play: don't cache the failure
-            if (p == IntPtr.Zero)
-            {
-                string json = Environment.GetEnvironmentVariable("XR_RUNTIME_JSON");
-                if (!string.IsNullOrEmpty(json))
-                {
-                    IntPtr handle = dlopen(Path.Combine(Path.GetDirectoryName(json), "liboxrsys-runtime.dylib"), 0x10 | 0x2);
-                    if (handle != IntPtr.Zero) p = dlsym(handle, "oxrsys_depth_get_latest");
-                }
-            }
+            IntPtr p = MacXRBridge.BridgeNativeLib.RuntimeSymbol("oxrsys_depth_get_latest"); // the runtime only loads in Play: don't cache the failure
             if (p == IntPtr.Zero) return false; // outside Play or an old runtime (no depth)
             _get = Marshal.GetDelegateForFunctionPointer<GetLatestDepthDelegate>(p);
             _resolved = true;

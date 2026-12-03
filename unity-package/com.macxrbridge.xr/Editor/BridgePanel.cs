@@ -88,7 +88,7 @@ namespace MacXRBridge.EditorTools
             string path = Path.Combine(BridgeRoot, "scripts", script);
             if (!File.Exists(path)) { UnityEngine.Debug.LogWarning("[BridgePanel] script not found: " + path); return; }
             // In the background (adb must never block the Editor).
-            Process.Start(new ProcessStartInfo("/bin/zsh", $"\"{path}\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = false });
+            BridgePlatform.RunScriptInBackground(path);
         }
 
         void OnGUI()
@@ -97,26 +97,36 @@ namespace MacXRBridge.EditorTools
             bool playing = EditorApplication.isPlaying;
 
             EditorGUILayout.LabelField("Status", EditorStyles.boldLabel);
+            bool mac = BridgePlatform.IsMac;
             if (!playing)
             {
-                EditorGUILayout.HelpBox("Enter Play Mode with the Quest connected by cable (or on the same Wi-Fi) and the OXRSys app open on the headset.", MessageType.Info);
+                EditorGUILayout.HelpBox(mac
+                    ? "Enter Play Mode with the Quest connected by cable (or on the same Wi-Fi) and the OXRSys app open on the headset."
+                    : "Enter Play Mode with the Quest on Quest Link (Meta Horizon Link open on this PC).", MessageType.Info);
                 Buttons(("Play", EditorApplication.EnterPlaymode), ("Setup & Diagnostics", BridgeSetupWindow.Open));
             }
             else
             {
                 BridgeHud.Refresh();
                 Wrapped(BridgeHud.Text);
-                Buttons(("Reconnect the Quest", () => { RunScript("80-reconnect-quest.sh"); Act("reconnecting the Quest (a few seconds)…"); }),
-                        (BridgeHud.Visible ? "Headset HUD: on" : "Headset HUD: off", () => Act(BridgeHud.Command(BridgeHud.Visible ? "off" : "on"))));
+                if (mac)
+                    Buttons(("Reconnect the Quest", () => { RunScript("80-reconnect-quest.sh"); Act("reconnecting the Quest (a few seconds)…"); }),
+                            (BridgeHud.Visible ? "Headset HUD: on" : "Headset HUD: off", () => Act(BridgeHud.Command(BridgeHud.Visible ? "off" : "on"))));
+                else
+                    Buttons((BridgeHud.Visible ? "Headset HUD: on" : "Headset HUD: off", () => Act(BridgeHud.Command(BridgeHud.Visible ? "off" : "on"))));
             }
+            Wrapped(BridgeLayer.Describe());
 
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Headset microphone", EditorStyles.boldLabel);
-            Wrapped(BridgeMic.Status());
-            using (new EditorGUI.DisabledScope(!playing))
-                Buttons(("Test (speak, 3 s)", () => Act(BridgeMic.Command("test"))),
-                        ("Use as Mac input", () => Act(BridgeMic.Command("default on"))),
-                        ("Restore previous input", () => Act(BridgeMic.Command("default off"))));
+            if (mac)
+            {
+                EditorGUILayout.Space();
+                EditorGUILayout.LabelField("Headset microphone", EditorStyles.boldLabel);
+                Wrapped(BridgeMic.Status());
+                using (new EditorGUI.DisabledScope(!playing))
+                    Buttons(("Test (speak, 3 s)", () => Act(BridgeMic.Command("test"))),
+                            ("Use as Mac input", () => Act(BridgeMic.Command("default on"))),
+                            ("Restore previous input", () => Act(BridgeMic.Command("default off"))));
+            }
 
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Real world", EditorStyles.boldLabel);
@@ -149,7 +159,7 @@ namespace MacXRBridge.EditorTools
                 Buttons(("Spectator window", BridgeSpectatorWindow.Open),
                         (BridgeStream.Running ? "Stop streaming" : "Stream to the network",
                             () => Act(BridgeStream.Running ? BridgeStream.Command("off") : BridgeStream.Start(BridgeStream.DefaultPort))),
-                        ("Recordings folder", () => { Directory.CreateDirectory("Recordings"); EditorUtility.RevealInFinder(Path.GetFullPath("Recordings")); }));
+                        ("Recordings folder", () => { Directory.CreateDirectory("Recordings"); BridgePlatform.Reveal(Path.GetFullPath("Recordings")); }));
                 if (BridgeStream.Running) EditorGUILayout.SelectableLabel(BridgeStream.Url + $"   ({BridgeStream.Clients} watching)", GUILayout.Height(18));
             }
             Wrapped(BridgeRecorder.Status());
@@ -203,7 +213,7 @@ namespace MacXRBridge.EditorTools
                             if (ns != si && ns >= 0) Act(BridgeSession.SetSpeed(Speeds[ns]));
                         }
                         EditorGUILayout.LabelField($"{t:0.00} / {BridgeSession.Duration:0.0} s · frame {BridgeSession.CameraFrameIndex + 1}/{BridgeSession.CameraFrameCount}" +
-                                                   (BridgeSession.TapeActive ? " · recorded tracking (head, hands, controllers)" : ""), EditorStyles.wordWrappedMiniLabel);
+                                                   (BridgeSession.TapeActive ? $" · recorded tracking (head, hands, controllers) via the {BridgeSession.TapeSource}" : ""), EditorStyles.wordWrappedMiniLabel);
                     }
                     string selected = sessions[_sessionIndex];
                     using (new EditorGUI.DisabledScope(BridgeSession.Recording || BridgeSessionTests.Running))

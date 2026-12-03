@@ -82,6 +82,8 @@ namespace MacXRBridge.EditorTools
 
         static string Root => Path.Combine(Directory.GetCurrentDirectory(), "Sessions");
 
+        static string _playArgs = "";
+
         public static string Command(string verb, string arg)
         {
             if (!EditorApplication.isPlaying) return "Play Mode only";
@@ -91,6 +93,10 @@ namespace MacXRBridge.EditorTools
             arg = (arg ?? "").Trim();
             _lockstep = !arg.Contains("realtime");
             arg = arg.Replace("realtime", "").Trim();
+            // "tape=layer" / "tape=runtime": which tracking tape the replays use (passed to session play).
+            var tape = System.Text.RegularExpressions.Regex.Match(arg, @"tape=\S+");
+            _playArgs = tape.Success ? " " + tape.Value : "";
+            if (tape.Success) arg = arg.Replace(tape.Value, "").Trim();
             if (verb == "baseline")
             {
                 _baseline = true;
@@ -221,7 +227,7 @@ namespace MacXRBridge.EditorTools
             _placed.Clear();
             BridgeRaycast.Sources.Clear();
             if (BridgeSession.Replaying) BridgeSession.Command("stop");
-            string msg = BridgeSession.Command("play " + _current);
+            string msg = BridgeSession.Command("play " + _current + _playArgs);
             if (!msg.StartsWith("replaying"))
             {
                 _results.Add(new Result { session = _current, checks = { ("replay", false, msg) } });

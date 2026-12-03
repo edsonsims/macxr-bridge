@@ -78,12 +78,11 @@ namespace MacXRBridge.EditorTools
 
                 Pose pose = pca.GetCameraPose();
                 _cam.transform.SetPositionAndRotation(pose.position, pose.rotation);
-                var intr = pca.Intrinsics;
                 float n = _cam.nearClipPlane, f = _cam.farClipPlane;
-                float fx = intr.FocalLength.x, fy = intr.FocalLength.y, cx = intr.PrincipalPoint.x, cy = intr.PrincipalPoint.y;
-                // Intrinsics in frame space (the feed injects SensorResolution = frame).
-                float sx = (float)w / Mathf.Max(1, intr.SensorResolution.x), sy = (float)h / Mathf.Max(1, intr.SensorResolution.y);
-                fx *= sx; cx *= sx; fy *= sy; cy *= sy;
+                // Intrinsics of this frame, in its pixels (the Mac relay, MRUK's camera on Quest Link and recorded
+                // sessions all give them that way; MRUK's own are for the uncropped sensor).
+                float fx = info.fx, fy = info.fy < info.fx * 0.9f ? info.fx : info.fy, cx = info.cx, cy = info.cy;
+                if (fx <= 0f || fy <= 0f) return;
                 _cam.projectionMatrix = Matrix4x4.Frustum(-cx * n / fx, (w - cx) * n / fx, -cy * n / fy, (h - cy) * n / fy, n, f);
                 _cam.Render();
 

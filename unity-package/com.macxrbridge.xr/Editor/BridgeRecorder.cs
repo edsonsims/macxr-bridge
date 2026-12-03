@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-// MacXR Bridge: mixed reality recording on the Mac ("record start [name] [nomic]" / "record stop" commands).
-// Video: the BridgeComposite image (real Quest camera 1280x960 + app at the camera's pose/intrinsics) piped
-// to ffmpeg (hardware h264). Sound: the app's (BridgeAudioTap) + your voice from the headset microphone (runtime),
-// mixed at the end. File in <project>/Recordings/. Quest Link on Windows can't access the headset camera.
+// MacXR Bridge: mixed reality recording ("record start [name] [nomic]" / "record stop" commands).
+// Video: the BridgeComposite image (real Quest camera + app at the camera's pose/intrinsics) piped to ffmpeg (VideoToolbox
+// on the Mac, x264 elsewhere: BridgePlatform.VideoEncoderArgs). Sound: the app's (BridgeAudioTap) + your voice from the
+// headset microphone (Mac runtime only), mixed at the end. File in <project>/Recordings/. On Windows the camera comes
+// from PassthroughCameraAccess over Quest Link.
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -18,7 +19,7 @@ namespace MacXRBridge.EditorTools
     [InitializeOnLoad]
     public static class BridgeRecorder
     {
-        public const string Ffmpeg = "/opt/homebrew/bin/ffmpeg";
+        static string Ffmpeg => BridgePlatform.Ffmpeg;
         public static bool Recording { get; private set; }
         public static string CurrentPath => _finalPath;
         public static double Seconds => Recording ? EditorApplication.timeSinceStartup - _startTime : 0;
@@ -99,7 +100,7 @@ namespace MacXRBridge.EditorTools
         {
             if (Recording) return Status();
             if (!EditorApplication.isPlaying) return "Play Mode only";
-            if (!File.Exists(Ffmpeg)) return "ffmpeg not found at " + Ffmpeg + " (brew install ffmpeg)";
+            if (Ffmpeg == null) return "ffmpeg not found (" + BridgePlatform.FfmpegInstallHint + ")";
             if (!BridgeCameraSource.TryGetLatestTexture(out var tex, out _)) return "the Quest camera hasn't arrived yet (wait for real detection to turn on)";
             _w = tex.width; _h = tex.height;
 
@@ -116,7 +117,7 @@ namespace MacXRBridge.EditorTools
             var psi = new ProcessStartInfo(Ffmpeg,
                 // Timestamp = arrival at ffmpeg: the video follows the wall clock and lines up with the recorded audio.
                 $"-y -loglevel error -use_wallclock_as_timestamps 1 -f rawvideo -pix_fmt rgba -s {_w}x{_h} -i - " +
-                $"-vf vflip -fps_mode cfr -r 30 -c:v h264_videotoolbox -b:v 16M -pix_fmt yuv420p \"{_videoPath}\"")
+                $"-vf vflip -fps_mode cfr -r 30 {BridgePlatform.VideoEncoderArgs} -pix_fmt yuv420p \"{_videoPath}\"")
             {
                 UseShellExecute = false, RedirectStandardInput = true, RedirectStandardError = true, CreateNoWindow = true,
             };
@@ -136,10 +137,11 @@ namespace MacXRBridge.EditorTools
             _writer.Start();
 
             _app = new Wav(_audioPath, AudioSettings.outputSampleRate);
+            MacXRBridge.BridgeAudioTap.EnsureOnListener(); // on other runtimes the tap only copies the mix for the recording
             MacXRBridge.BridgeAudioTap.RecordQueue = new ConcurrentQueue<float[]>();
-            _withMic = withMic;
+            _withMic = withMic && BridgeCameraSource.FromRuntime; // the headset microphone comes through the Mac runtime
             _mic = null;
-            if (withMic)
+            if (_withMic)
             {
                 while (BridgeNative.MicPull(_micBuffer, out _) > 0) { } // drop what was in the ring buffer: start from now
                 _mic = new Wav(_micPath, 48000) { Channels = 1 };

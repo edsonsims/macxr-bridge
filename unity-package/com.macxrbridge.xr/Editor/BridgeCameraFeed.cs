@@ -8,6 +8,8 @@
 //   in LabelManager, the mock turned off and the fallback raycast (BridgeRaycast).
 // Static class driven by EditorApplication.update (a MonoBehaviour in the Editor folder cannot be
 // added with AddComponent at runtime).
+// With any other runtime (Quest Link on Windows, the XR Simulator) the PassthroughCameraAccess already gets the real
+// camera: the feed only runs during a session replay, and gives the PassthroughCameraAccess back as it was afterwards.
 
 using System;
 using System.IO;
@@ -58,6 +60,11 @@ namespace MacXRBridge.EditorTools
         static Transform _head;
         static FieldInfo _fCpuImage;
         static object _originalCpuImage;
+        // The PassthroughCameraAccess as the live runtime left it (not the Mac's): put back after a replay.
+        static bool _savedLive;
+        static object _savedTexture, _savedIsPlaying, _savedHasPermission, _savedTimestamp;
+        static PassthroughCameraAccess.CameraIntrinsics _savedIntrinsics;
+        static Vector2Int _savedResolution;
 
         static BridgeCameraFeed()
         {
@@ -87,6 +94,11 @@ namespace MacXRBridge.EditorTools
             foreach (var part in a.Split(' '))
                 if (part.StartsWith("thr=") && float.TryParse(part.Substring(4), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var thr)) Threshold = thr;
             TestImagePath = null;
+            if (Enabled && !a.Contains("test") && !BridgeCameraSource.FromRuntime && !BridgeSession.Replaying)
+            {
+                Enabled = false;
+                return "on this runtime PassthroughCameraAccess already gets the real camera; the feed is for the Mac runtime and for session replays";
+            }
             if (a.Contains("test"))
             {
                 TestImagePath = Path.Combine(Directory.GetCurrentDirectory(), ".macxr", "test.png");
@@ -107,6 +119,8 @@ namespace MacXRBridge.EditorTools
         static void AutoStart()
         {
             if (_autoDone || Enabled || !EditorApplication.isPlaying) return;
+            // Quest Link / XR Simulator: their camera reaches PassthroughCameraAccess by itself; only a replay needs the feed.
+            if (!BridgeCameraSource.FromRuntime && !BridgeSession.Replaying) return;
             if (EditorApplication.timeSinceStartup < _nextAutoCheck) return;
             _nextAutoCheck = EditorApplication.timeSinceStartup + 1.0;
             if (!EditorPrefs.GetBool("MacXRBridge.AutoCamera", true)) { _autoDone = true; return; }
@@ -206,6 +220,16 @@ namespace MacXRBridge.EditorTools
         static void Inject(Texture2D tex, int w, int h, float fx, float fy, float cx, float cy)
         {
             if (!ResolvePca()) return;
+            if (!_savedLive && !BridgeCameraSource.FromRuntime)
+            {
+                _savedTexture = _fTexture?.GetValue(_pca);
+                _savedIsPlaying = _fIsPlaying?.GetValue(_pca);
+                _savedHasPermission = _fHasPermission?.GetValue(_pca);
+                _savedTimestamp = _fTimestamp?.GetValue(_pca);
+                _savedIntrinsics = _pca.Intrinsics;
+                _savedResolution = _pca.CurrentResolution;
+                _savedLive = true;
+            }
             _fTexture?.SetValue(_pca, tex);
             _fIsPlaying?.SetValue(_pca, (bool?)true);
             _fHasPermission?.SetValue(_pca, true);
@@ -326,6 +350,15 @@ namespace MacXRBridge.EditorTools
             _origMinConf = _origScoreThr = null;
         }
 
+        /// <summary>A replay ended on a runtime with its own camera (Quest Link): hand PassthroughCameraAccess back to it.</summary>
+        public static void StopAfterReplay()
+        {
+            if (BridgeCameraSource.FromRuntime) return;
+            if (Enabled) Cleanup();
+            _autoDone = false; // the next replay turns the feed on again
+            _nextAutoCheck = 0;
+        }
+
         static void Cleanup()
         {
             RestoreThreshold();
@@ -335,7 +368,19 @@ namespace MacXRBridge.EditorTools
             if (_fCpuImage != null && _originalCpuImage != null && _fCpuImage.GetValue(null) == null) _fCpuImage.SetValue(null, _originalCpuImage);
             _originalCpuImage = null;
             BridgeHooks.UnwireDetection?.Invoke();
-            if (_pca != null) { _fIsPlaying?.SetValue(_pca, null); _fTexture?.SetValue(_pca, null); } // stops the agent too
+            if (_pca != null && _savedLive)
+            {
+                // Back to the live camera of this runtime (Quest Link): its texture, state and intrinsics.
+                _fTexture?.SetValue(_pca, _savedTexture);
+                _fIsPlaying?.SetValue(_pca, _savedIsPlaying);
+                _fHasPermission?.SetValue(_pca, _savedHasPermission);
+                _fTimestamp?.SetValue(_pca, _savedTimestamp);
+                _setResolution?.Invoke(_pca, new object[] { _savedResolution });
+                _setIntrinsics?.Invoke(_pca, new object[] { _savedIntrinsics });
+            }
+            else if (_pca != null) { _fIsPlaying?.SetValue(_pca, null); _fTexture?.SetValue(_pca, null); } // stops the agent too
+            _savedLive = false;
+            _savedTexture = _savedIsPlaying = _savedHasPermission = _savedTimestamp = null;
             _pca = null; _head = null; _lastFrameId = 0;
             if (_testTexture != null) { UnityEngine.Object.DestroyImmediate(_testTexture); _testTexture = null; }
             Enabled = false;

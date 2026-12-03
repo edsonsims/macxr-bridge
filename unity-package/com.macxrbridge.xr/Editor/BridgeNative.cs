@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// MacXR Bridge: access to the C functions of the OXRSys runtime already loaded in the Unity process (dlsym RTLD_DEFAULT).
-// Outside Play the runtime isn't loaded: only successful lookups are cached.
+// MacXR Bridge: access to the C functions of the OXRSys runtime already loaded in the Unity process (macOS).
+// Outside Play the runtime isn't loaded: only successful lookups are cached. With any other runtime (Quest Link on
+// Windows, the XR Simulator) nothing is found and every call below does nothing.
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -9,14 +10,12 @@ namespace MacXRBridge.EditorTools
 {
     public static class BridgeNative
     {
-        [DllImport("/usr/lib/libSystem.B.dylib")] static extern IntPtr dlsym(IntPtr handle, string symbol);
-        static readonly IntPtr RTLD_DEFAULT = new IntPtr(-2);
         static readonly Dictionary<string, Delegate> Cache = new Dictionary<string, Delegate>();
 
         public static T Get<T>(string symbol) where T : Delegate
         {
             if (Cache.TryGetValue(symbol, out var cached)) return (T)cached;
-            IntPtr p = dlsym(RTLD_DEFAULT, symbol);
+            IntPtr p = MacXRBridge.BridgeNativeLib.RuntimeSymbol(symbol);
             if (p == IntPtr.Zero) return null;
             var d = Marshal.GetDelegateForFunctionPointer<T>(p);
             Cache[symbol] = d;

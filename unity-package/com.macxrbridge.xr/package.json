@@ -1,8 +1,8 @@
 {
   "name": "com.macxrbridge.xr",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "displayName": "MacXR Bridge",
-  "description": "Unity Play Mode on a Meta Quest 3 from an Apple Silicon Mac, like Quest Link on Windows: passthrough, anchors, MRUK room with labels, the passthrough camera (PCA), environment depth and raycasts, headset audio and microphone, microgestures. Plus tools Quest Link doesn't have: session record and replay without the headset, deterministic perception tests, mixed reality recording, a live spectator stream, an in-headset debug view and an Editor command bridge for scripts and agents. Needs the MacXR Bridge runtime: https://github.com/edsonsims/macxr-bridge",
+  "description": "Unity Play Mode on a Meta Quest 3 from an Apple Silicon Mac, like Quest Link on Windows: passthrough, anchors, MRUK room with labels, the passthrough camera (PCA), environment depth and raycasts, headset audio and microphone, microgestures. Plus tools Quest Link doesn't have: session record and replay without the headset, deterministic perception tests, mixed reality recording, a live spectator stream, an in-headset debug view and an Editor command bridge for scripts and agents. On Windows the same tools work on top of Quest Link (preview), through an OpenXR layer that records and replays tracking on any runtime. The Mac side needs the MacXR Bridge runtime: https://github.com/edsonsims/macxr-bridge",
   "unity": "6000.0",
   "author": {
     "name": "Edson Henrique"
@@ -13,6 +13,7 @@
     "quest",
     "openxr",
     "macos",
+    "windows",
     "play mode",
     "mixed reality",
     "passthrough",

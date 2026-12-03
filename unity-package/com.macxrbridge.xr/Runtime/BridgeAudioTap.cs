@@ -13,9 +13,7 @@ namespace MacXRBridge
     [AddComponentMenu("")]
     public sealed class BridgeAudioTap : MonoBehaviour
     {
-        [DllImport("/usr/lib/libSystem.B.dylib")] static extern IntPtr dlsym(IntPtr handle, string symbol);
         delegate int PushDelegate([In] float[] samples, int frames, int channels, int sampleRate);
-        static readonly IntPtr RTLD_DEFAULT = new IntPtr(-2);
         static PushDelegate _push;
         static bool _resolved;
 
@@ -31,7 +29,7 @@ namespace MacXRBridge
         public static bool Resolve()
         {
             if (_resolved) return true;
-            IntPtr p = dlsym(RTLD_DEFAULT, "oxrsys_audio_push"); // the runtime only loads in Play: don't cache the failure
+            IntPtr p = BridgeNativeLib.RuntimeSymbol("oxrsys_audio_push"); // the runtime only loads in Play: don't cache the failure
             if (p == IntPtr.Zero) return false;
             _resolved = true;
             _push = Marshal.GetDelegateForFunctionPointer<PushDelegate>(p);
@@ -85,6 +83,15 @@ namespace MacXRBridge
             if (!attached) return;
             SentCallbacks++;
             if (!AlsoPlayOnMac) Array.Clear(data, 0, data.Length);
+        }
+
+        /// <summary>Puts a tap on the scene's AudioListener if there is none (recordings on runtimes without the audio relay).</summary>
+        public static bool EnsureOnListener()
+        {
+            var listener = FindAnyObjectByType<AudioListener>();
+            if (listener == null) return false;
+            if (listener.GetComponent<BridgeAudioTap>() == null) listener.gameObject.AddComponent<BridgeAudioTap>();
+            return true;
         }
 
         /// <summary>Test beep (880 Hz, 0.4 s) played by the app: checks the sound in the headset and in recordings.</summary>

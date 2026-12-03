@@ -24,8 +24,6 @@ namespace MacXRBridge.EditorTools
 
         public const string DeviceName = "Headset Microphone (MacXR Bridge)";
 
-        [DllImport("/usr/lib/libSystem.B.dylib")] static extern IntPtr dlsym(IntPtr handle, string symbol);
-        static readonly IntPtr RTLD_DEFAULT = new IntPtr(-2);
         delegate int StatusDelegate(out MicStatus status);
         delegate int SetDefaultDelegate(int useHeadsetMic);
         static StatusDelegate _status;
@@ -44,7 +42,7 @@ namespace MacXRBridge.EditorTools
         static bool Resolve()
         {
             if (_status != null) return true;
-            IntPtr s = dlsym(RTLD_DEFAULT, "oxrsys_mic_status"), d = dlsym(RTLD_DEFAULT, "oxrsys_mic_set_default");
+            IntPtr s = MacXRBridge.BridgeNativeLib.RuntimeSymbol("oxrsys_mic_status"), d = MacXRBridge.BridgeNativeLib.RuntimeSymbol("oxrsys_mic_set_default");
             if (s == IntPtr.Zero || d == IntPtr.Zero) return false; // runtime not loaded (outside Play) or too old
             _status = Marshal.GetDelegateForFunctionPointer<StatusDelegate>(s);
             _setDefault = Marshal.GetDelegateForFunctionPointer<SetDefaultDelegate>(d);
