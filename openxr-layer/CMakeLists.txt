@@ -126,6 +126,11 @@ if(MXB_LAYER_TESTS)
         target_include_directories(mxb_layer_loader_tests PRIVATE ${OPENXR_INCLUDE})
         target_link_libraries(mxb_layer_loader_tests PRIVATE openxr_loader Threads::Threads ${CMAKE_DL_LIBS})
         add_dependencies(mxb_layer_loader_tests ${LAYER} mxb_fake_runtime)
+        if(MSVC)
+            # The SDK builds its static loader against the DLL C runtime (its own CMake policies); match it here.
+            # The layer itself keeps the static runtime: it is loaded across a C interface.
+            set_property(TARGET mxb_layer_loader_tests PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+        endif()
 
         file(GENERATE OUTPUT ${MXB_BIN}/fake_runtime.json INPUT ${CMAKE_CURRENT_SOURCE_DIR}/manifest/fake_runtime.json.in)
         add_test(NAME layer_loader

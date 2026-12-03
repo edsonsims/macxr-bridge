@@ -116,6 +116,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: X11 headers (the OpenXR-SDK build wants a presentation backend)
+        run: sudo apt-get update -q && sudo apt-get install -y -q libx11-dev libxxf86vm-dev libxrandr-dev libgl1-mesa-dev
       - run: cmake -S openxr-layer -B build -DCMAKE_BUILD_TYPE=Release -DMXB_LAYER_LOADER_TEST=ON
       - run: cmake --build build -j
       - run: ctest --test-dir build --output-on-failure
